@@ -155,6 +155,23 @@ return {
 				},
 			}
 		end,
+		config = function()
+			-- Prompts get a fresh session each time so they don't pile up in whatever session we last used
+			local Server = require("opencode.server")
+			local latest_session = Server.resolve_session
+			function Server:resolve_session()
+				return self:request("/api/session", "POST", { location = { directory = vim.fn.getcwd() } })
+					:next(function(response)
+						return response.data
+					end)
+			end
+			-- Commands like /compact only make sense against an existing session, so they keep the old behavior
+			require("opencode.api.command").command = function(name, text, server)
+				return latest_session(server):next(function(session)
+					return server:run_command(session.id, name, text)
+				end)
+			end
+		end,
 		keys = {
 			{ "<c-q>", toggle, desc = "opencode Toggle", mode = { "n", "t", "i", "x" } },
 			{ "<leader>aa", toggle, desc = "opencode Toggle" },
