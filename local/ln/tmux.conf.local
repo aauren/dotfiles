@@ -220,6 +220,12 @@ unbind -q -T copy-mode MouseDragEnd1Pane
 unbind -q -T copy-mode DoubleClick1Pane
 unbind -q -T copy-mode TripleClick1Pane
 
+# Full-screen apps that don't capture the mouse (sofka YAML/describe/logs views, less, vim without mouse) get arrow keys
+# from the wheel. tmux discards wheel events for them by default. Apps that do capture the mouse still get the raw event,
+# and normal shell panes still enter copy-mode on wheel-up. Change -N 3 to change the lines scrolled per wheel tick.
+bind -T root WheelUpPane if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" "send-keys -M" "if-shell -F '#{alternate_on}' 'send-keys -N 3 Up' 'copy-mode -e'"
+bind -T root WheelDownPane if-shell -F "#{||:#{pane_in_mode},#{mouse_any_flag}}" "send-keys -M" "if-shell -F '#{alternate_on}' 'send-keys -N 3 Down' 'send-keys -M'"
+
 # For tmux 3.3 it changed the default of allowing passthrough of terminal escape sequences
 set -g allow-passthrough all
 
