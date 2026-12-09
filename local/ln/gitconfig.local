@@ -184,7 +184,7 @@
 	wta = "!f() { \
 		pushd "$(git rev-parse --show-toplevel)" >/dev/null; \
 		feature_dir_name="$(basename "$(pwd)")-${1}"; \
-		git worktree add -B "${1}" "../${feature_dir_name}"; \
+		git worktree add -b "${1}" "../${feature_dir_name}"; \
 		popd >/dev/null; \
 	}; f"
 	# Remove a worktree
