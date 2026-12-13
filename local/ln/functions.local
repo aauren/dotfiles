@@ -22,6 +22,11 @@ vim() {
 	fi
 }
 
+# Forces tuicr into remote mode so that it will send the copy through to the remote clipboard via osc52
+rtuicr() {
+  SSH_TTY="${SSH_TTY:-$TTY}" tuicr "$@"
+}
+
 # Comma-separated list of every exported variable, minus the ones sudo should set for the target user. sudo-rs
 # ignores -E, so we pass this to --preserve-env instead, which works on both sudo-rs and classic sudo >= 1.8.21
 sudo_preserve_env_list() {
