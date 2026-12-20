@@ -72,19 +72,9 @@ gitstatus_check_versions() {
 	[[ -z "${failed}" ]]
 }
 
-# Tools needed for reducing go binary sizes
-go_tools() {
-	if [[ -n "${go_tools_installed}" ]]; then
-		return 0
-	fi
-	go install github.com/pwaller/goupx@latest
-	go_tools_installed=1
-}
-
 # peco
 peco() {
 	echo "+++++++ Installing / Updating peco +++++++"
-	go_tools
 	if [[ ! -d "${GOPATH}/src/github.com/peco/peco" ]]; then
 		mkdir -p "${GOPATH}/src/github.com/peco"
 		pushd "${GOPATH}/src/github.com/peco" &>/dev/null || return
@@ -94,9 +84,12 @@ peco() {
 	pushd "${GOPATH}/src/github.com/peco/peco" &>/dev/null || return
 	git pull
 	#make build
-	GO111MODULE=on go build -ldflags="-s -w" cmd/peco/peco.go
-	~/go-workspace/bin/goupx peco
-	cp peco "${LOCALBIN}/peco"
+	# The packed binary from the last run keeps its Go build ID, so go build sees it as up to date and leaves it in
+	# place, which makes upx fail with AlreadyPackedException
+	rm -f peco
+	GO111MODULE=on go build -ldflags="-s -w" cmd/peco/peco.go || return
+	upx peco || return
+	cp peco "${LOCALBIN}/peco" || return
 	setfattr -n user.pax.flags -v m "${LOCALBIN}/peco"
 	popd &>/dev/null || return
 }
@@ -107,7 +100,6 @@ peco() {
 # Gron
 gron() {
 	echo "+++++++ Installing / Updating gron +++++++"
-	go_tools
 	if [[ ! -d "${GOPATH}/src/github.com/tomnomnom/gron" ]]; then
 		mkdir -p "${GOPATH}/src/github.com/tomnomnom"
 		pushd "${GOPATH}/src/github.com/tomnomnom" &>/dev/null || return
@@ -116,9 +108,11 @@ gron() {
 	fi
 	pushd "${GOPATH}/src/github.com/tomnomnom/gron" &>/dev/null || return
 	git pull
-	CGO_ENABLED=0 go build -ldflags="-s -w"
-	~/go-workspace/bin/goupx gron
-	cp gron "${LOCALBIN}/gron"
+	# See peco above for why we remove the old binary first
+	rm -f gron
+	CGO_ENABLED=0 go build -ldflags="-s -w" || return
+	upx gron || return
+	cp gron "${LOCALBIN}/gron" || return
 	setfattr -n user.pax.flags -v m "${LOCALBIN}/gron"
 	popd &>/dev/null || return
 }
@@ -365,7 +359,7 @@ list() {
 }
 
 main() {
-	local rust_installed go_tools_installed haskell_stack
+	local rust_installed haskell_stack
 	case "${1}" in
 		gitstatus|peco|gron|silver-search|ripgrep|bfs|dive|reg|lab|helm|kubectx|kubectl|aws_cli|hadolint|\
 			rancher|socat|list|all)
