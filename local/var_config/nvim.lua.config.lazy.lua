@@ -35,6 +35,13 @@ require("lazy").setup({
 		enabled = true,
 		notify = false,
 	},
+	performance = {
+		rtp = {
+			-- Debian and Ubuntu keep nvim's bundled parsers (vimdoc, lua, ...) in a multiarch lib dir that lazy's rtp
+			-- reset only knows as /usr/lib/nvim or /usr/lib64/nvim, so we add it back
+			paths = vim.fn.glob("/usr/lib/*-linux-gnu/nvim", false, true),
+		},
+	},
 })
 
 -- vim: fdm=marker ts=2 sw=2 sts=2 noet
