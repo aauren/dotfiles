@@ -1,4 +1,4 @@
--- opencode runs in a snacks terminal split, opencode.nvim talks to it over its HTTP API
+-- opencode runs in a snacks terminal split, opencode.nvim sends file and line mentions to its prompt
 local OPENCODE_CMD = "opencode"
 local TERM_OPTS = {
 	-- Pinned so that a count in front of a mapping doesn't spin up a second terminal
@@ -8,7 +8,7 @@ local TERM_OPTS = {
 	win = {
 		position = "right",
 		width = 0.5,
-		-- Only the toggle should steal focus, not opencode.nvim starting it in the background
+		-- We focus it explicitly, so that a failed mention can start it in the background
 		enter = false,
 		-- snacks maps Normal to NormalFloat, which gives opencode a lighter background than the rest of nvim
 		wo = { winhighlight = "" },
@@ -24,13 +24,9 @@ local function terminal()
 	return OPENCODE_CMD, TERM_OPTS
 end
 
-local function toggle()
-	local term, created = Snacks.terminal.get(terminal())
-	if not created then
-		if term:on_current_tab() then
-			return term:hide()
-		end
-		-- Still open in another tab, which would otherwise make toggle close it over there
+local function focus(term)
+	if not term:on_current_tab() then
+		-- Still open in another tab, so we pull it over to this one
 		if term:win_valid() then
 			term:hide()
 		end
@@ -38,6 +34,150 @@ local function toggle()
 	end
 	term:focus()
 end
+
+local function open()
+	local term = Snacks.terminal.get(terminal())
+	focus(term)
+end
+
+local function toggle()
+	local term, created = Snacks.terminal.get(terminal())
+	if not created and term:on_current_tab() then
+		return term:hide()
+	end
+	focus(term)
+end
+
+-- Without a range this mentions the whole file
+local function mention(from, to)
+	local sent = require("opencode").mention(vim.api.nvim_buf_get_name(0), from, to)
+	-- opencode.nvim doesn't start opencode itself, so if it wasn't running this gets it ready for another try
+	local term = Snacks.terminal.get(terminal())
+	if sent then
+		focus(term)
+	end
+end
+
+-- The visual selection if there is one, otherwise the cursor line
+local function mention_this()
+	mention(vim.fn.line("v"), vim.fn.line("."))
+end
+
+-- {{{ Prompt / command picker
+-- opencode.nvim 2.0 dropped its select(), so this fills in opencode's prompt by pasting into the terminal instead
+local PROMPTS = {
+	{ "explain", "Explain {this} and its context" },
+	{ "diagnostics", "Explain {diagnostics}" },
+	{ "document", "Add comments documenting {this}" },
+	{ "fix", "Fix {diagnostics}" },
+	{ "implement", "Implement {this}" },
+	{ "optimize", "Optimize {this} for performance and readability" },
+	{ "review", "Review {this} for correctness and readability" },
+	{ "test", "Add tests for {this}" },
+}
+
+local function paste(text)
+	local term = Snacks.terminal.get(terminal())
+	focus(term)
+	local deadline = vim.uv.now() + 10000
+	local function try()
+		if not term:buf_valid() then
+			return
+		end
+		-- opencode drops anything that arrives before its first render
+		if table.concat(vim.api.nvim_buf_get_lines(term.buf, 0, -1, false)):match("%S") then
+			vim.api.nvim_chan_send(vim.bo[term.buf].channel, "\27[200~" .. text .. "\27[201~")
+		elseif vim.uv.now() < deadline then
+			vim.defer_fn(try, 50)
+		else
+			vim.notify("Timed out waiting for opencode to start", vim.log.levels.ERROR, { title = "opencode" })
+		end
+	end
+	try()
+end
+
+-- Same format that opencode uses for its own mentions
+local function location(path, from, to)
+	return ("@%s#%d%s"):format(path, from, to > from and "-" .. to or "")
+end
+
+-- Values for the placeholders in PROMPTS, ones that don't apply to the current buffer are left out
+local function prompt_context()
+	local path = vim.fn.expand("%:p")
+	if vim.fn.filereadable(path) == 0 then
+		return {}
+	end
+	path = vim.fn.fnamemodify(path, ":.")
+	local from, to = vim.fn.line("v"), vim.fn.line(".")
+	if from > to then
+		from, to = to, from
+	end
+
+	local visual = vim.fn.mode():match("[vV\22]")
+	local diagnostics = {}
+	for _, d in ipairs(vim.diagnostic.get(0)) do
+		local first, last = d.lnum + 1, (d.end_lnum or d.lnum) + 1
+		if not visual or (first <= to and last >= from) then
+			local message = d.message:gsub("%s+", " ")
+			table.insert(diagnostics, ("%s (%s): %s"):format(location(path, first, last), d.source or "unknown", message))
+		end
+	end
+	return {
+		this = location(path, from, to),
+		diagnostics = #diagnostics > 0 and table.concat(diagnostics, "\n") or nil,
+	}
+end
+
+local function commands()
+	local _, opts = terminal()
+	local directory = "location[directory]=" .. (opts.cwd or vim.fn.getcwd())
+	local cmd = { OPENCODE_CMD, "api", "command.list", "--param", directory }
+	-- The first request for a directory comes back empty while opencode is still loading it
+	for _ = 1, 3 do
+		local res = vim.system(cmd, { text = true, timeout = 2000 }):wait()
+		local ok, body = pcall(vim.json.decode, res.stdout or "")
+		if not ok or type(body) ~= "table" or not body.data then
+			break
+		end
+		if #body.data > 0 then
+			return body.data
+		end
+		vim.wait(50)
+	end
+	return {}
+end
+
+local function select_prompt()
+	local context = prompt_context()
+	local items = {}
+	for _, prompt in ipairs(PROMPTS) do
+		local name, template = unpack(prompt)
+		if context[template:match("{(%w+)}")] then
+			local text = template:gsub("{(%w+)}", context)
+			table.insert(items, { name = name, desc = (text:gsub("\n", ", ")), text = text })
+		end
+	end
+	for _, command in ipairs(commands()) do
+		local name = "/" .. command.name
+		table.insert(items, { name = name, desc = command.description or "", text = name })
+	end
+
+	local width = 0
+	for _, item in ipairs(items) do
+		width = math.max(width, #item.name)
+	end
+	vim.ui.select(items, {
+		prompt = "opencode",
+		format_item = function(item)
+			return item.name .. (" "):rep(width - #item.name + 2) .. item.desc
+		end,
+	}, function(item)
+		if item then
+			paste(item.text .. " ")
+		end
+	end)
+end
+-- }}}
 
 -- {{{ Terminal colors
 -- opencode's "system" theme builds itself from the terminal's fg/bg (OSC 10/11) and palette (OSC 4), but nvim's
@@ -142,47 +282,15 @@ return {
 		"nickjvandyke/opencode.nvim",
 		lazy = false,
 		dependencies = { "folke/snacks.nvim" },
-		-- opencode.nvim reads this when it first loads, so it has to be set before then
 		init = function()
 			setup_colors()
-
-			---@type opencode.Opts
-			vim.g.opencode_opts = {
-				server = {
-					start = function()
-						Snacks.terminal.get(terminal())
-					end,
-				},
-			}
-		end,
-		config = function()
-			-- Prompts get a fresh session each time so they don't pile up in whatever session we last used
-			local Server = require("opencode.server")
-			local latest_session = Server.resolve_session
-			function Server:resolve_session()
-				return self:request("/api/session", "POST", { location = { directory = vim.fn.getcwd() } })
-					:next(function(response)
-						return response.data
-					end)
-			end
-			-- Commands like /compact only make sense against an existing session, so they keep the old behavior
-			require("opencode.api.command").command = function(name, text, server)
-				return latest_session(server):next(function(session)
-					return server:run_command(session.id, name, text)
-				end)
-			end
+			-- Needed for opencode.nvim to reload edited buffers, only on by default in nvim 0.13+
+			vim.o.autoread = true
 		end,
 		keys = {
 			{ "<c-q>", toggle, desc = "opencode Toggle", mode = { "n", "t", "i", "x" } },
 			{ "<leader>aa", toggle, desc = "opencode Toggle" },
-			{
-				"<leader>as",
-				function()
-					require("opencode").ask()
-				end,
-				mode = { "n", "x" },
-				desc = "opencode Ask",
-			},
+			{ "<leader>as", open, mode = { "n", "x" }, desc = "opencode Open Prompt" },
 			{
 				"<leader>ad",
 				function()
@@ -194,44 +302,16 @@ return {
 				end,
 				desc = "opencode Close Terminal",
 			},
-			{
-				"<leader>at",
-				function()
-					require("opencode").ask("@this: ")
-				end,
-				mode = { "x", "n" },
-				desc = "opencode Ask About This",
-			},
+			{ "<leader>at", mention_this, mode = { "n", "x" }, desc = "opencode Mention This" },
 			{
 				"<leader>af",
 				function()
-					require("opencode").ask("@buffer: ")
+					mention()
 				end,
-				desc = "opencode Ask About File",
+				desc = "opencode Mention File",
 			},
-			{
-				"<leader>av",
-				function()
-					require("opencode").ask("@this: ")
-				end,
-				mode = { "x" },
-				desc = "opencode Ask About Selection",
-			},
-			{
-				"<leader>ap",
-				function()
-					require("opencode").select()
-				end,
-				mode = { "n", "x" },
-				desc = "opencode Select Prompt / Command",
-			},
-		},
-	},
-	-- Gives opencode.nvim's ask() context highlighting and completion, merged into the spec in snacks.picker.lua
-	{
-		"folke/snacks.nvim",
-		opts = {
-			input = { enabled = true },
+			{ "<leader>av", mention_this, mode = { "x" }, desc = "opencode Mention Selection" },
+			{ "<leader>ap", select_prompt, mode = { "n", "x" }, desc = "opencode Select Prompt / Command" },
 		},
 	},
 }
