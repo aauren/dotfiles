@@ -166,7 +166,10 @@ setw -g mode-keys vi
 # Add key mapping for showing the copy paste buffer
 bind P choose-buffer
 unbind p
-bind p paste-buffer
+# -p uses bracketed paste when the app asks for it, so TUIs like opencode see a paste instead of typed lines and Enters
+bind p paste-buffer -p
+# Plain paste that types the buffer out raw, newlines become Enters, for when we want a pasted command to run right away
+bind C-p paste-buffer
 bind + command-prompt -p "save current paste buffer to:" -I "~/tmux_paste_buffer" "save-buffer %1;"
 bind _ command-prompt -p 'save history to:' -I '~/tmux.log' 'capture-pane -S -32768 ; save-buffer %1 ; delete-buffer'
 bind-key -T copy-mode-vi v send-keys -X begin-selection
