@@ -58,7 +58,7 @@ return {
 
 			local lint_servers = {
 				"flake8",
-				"golangci-int",
+				"golangci-lint",
 				"hadolint",
 				"luacheck",
 				"markdownlint",
