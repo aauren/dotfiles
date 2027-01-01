@@ -18,5 +18,5 @@ gitstatus_version="v2.0.0-dev"
 #
 # If sha256 of ./deps/libgit2-${libgit2_version}.tar.gz doesn't match,
 # build gets aborted.
-libgit2_version="tag-e6589f33201ccbdae32584032769a6fc943cf243"
-libgit2_sha256="7bfcd3d499d8bc2a7649afc5e7f7db52facb60dfebba71e93e0c6d47f87b01ee"
+libgit2_version="tag-e694ad46e3a25b4de92963d85fe2d53e0cc4f221"
+libgit2_sha256="62835a64e4a7f75a86bf99d04eb11c7f06200f87e196fe9844ee51ce25b89b39"
