@@ -531,7 +531,7 @@ awsp() {
 	echo "${profile}" >"${HOME}/.aws/current_profile"
 
 	if ! aws_output=$(aws sts get-caller-identity 2>&1); then
-		if ! grep -Eq 'ExpiredToken|InvalidClientTokenId' <<<"${aws_output}"; then
+		if ! grep -Eq 'ExpiredToken|InvalidClientTokenId|SSO [Tt]oken|token from sso|SSO session' <<<"${aws_output}"; then
 			printf -- "Ran into the following error while checking authentication: %s\n" "${aws_output}"
 			return 1
 		fi
@@ -540,8 +540,8 @@ awsp() {
 			return 0
 		fi
 		printf "Detected that AWS authentication has expired, prompting for re-authentication...\n"
-		z_aws_auth
-		awsp
+		z_aws_auth || return 1
+		aws sts get-caller-identity >/dev/null
 	fi
 }
 
